@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Sesli Asistan</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0f1115" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 100vh;
+      background: #0f1115;
+      color: #f3f4f6;
+      padding: 24px 16px;
+    }
+    .ust { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; }
+    input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #2b313c;
+      background: #1a1f29;
+      color: #fff;
+      font-size: 14px;
+    }
+    #sohbet {
+      width: 100%;
+      max-width: 420px;
+      flex: 1;
+      overflow-y: auto;
+      margin: 20px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mesaj {
+      padding: 12px 14px;
+      border-radius: 14px;
+      font-size: 15px;
+      line-height: 1.4;
+      max-width: 88%;
+    }
+    .ben { align-self: flex-end; background: #2563eb; color: #fff; }
+    .bot { align-self: flex-start; background: #1f2937; color: #e5e7eb; }
+    .alt { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    button {
+      width: 100%;
+      padding: 16px;
+      font-size: 17px;
+      font-weight: 600;
+      border-radius: 16px;
+      border: none;
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:active { opacity: 0.85; }
+    #durum { font-size: 13px; color: #9ca3af; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="ust">
+    <input id="api" type="password" placeholder="GEMINI_API_KEY yapıştır" />
+  </div>
+
+  <div id="sohbet">
+    <div class="mesaj bot">Hazırım! Aşağıdaki butona basıp konuşabilirsin.</div>
+  </div>
+
+  <div class="alt">
+    <p id="durum">Hazır</p>
+    <button onclick="baslat()">🎤 Konuş</button>
+  </div>
+
+  <script>
+    const apiInput = document.getElementById('api');
+    const sohbet = document.getElementById('sohbet');
+    const durum = document.getElementById('durum');
+
+    // API anahtarını tarayıcıda hatırla
+    apiInput.value = localStorage.getItem('gemini_key') || '';
+    apiInput.addEventListener('change', () => {
+      localStorage.setItem('gemini_key', apiInput.value.trim());
+    });
+
+    // Service Worker kaydı (PWA kurulumu için şart)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+
+    function mesajEkle(metin, kim) {
+      const div = document.createElement('div');
+      div.className = 'mesaj ' + kim;
+      div.textContent = metin;
+      sohbet.appendChild(div);
+      sohbet.scrollTop = sohbet.scrollHeight;
+    }
+
+    function baslat() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        durum.textContent = 'Bu tarayıcı ses tanımayı desteklemiyor (Chrome kullan).';
+        return;
+      }
+
+      const tanima = new SpeechRec();
+      tanima.lang = 'tr-TR';
+
+      tanima.onstart = () => { durum.textContent = 'Dinliyorum...'; };
+      tanima.onerror = (e) => { durum.textContent = 'Mikrofon hatası: ' + e.error; };
+      tanima.onresult = async (event) => {
+        const metin = event.results[0][0].transcript;
+        mesajEkle(metin, 'ben');
+        await yanitAl(metin);
+      };
+
+      tanima.start();
+    }
+
+    async function yanitAl(metin) {
+      const apiKey = apiInput.value.trim();
+      if (!apiKey) {
+        durum.textContent = 'Önce üst kutuya API anahtarını gir.';
+        return;
+      }
+      localStorage.setItem('gemini_key', apiKey);
+      durum.textContent = 'Düşünüyor...';
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: metin }] }] })
+        });
+        const data = await res.json();
+        const cevap = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Yanıt alınamadı.';
+        mesajEkle(cevap, 'bot');
+        durum.textContent = 'Hazır';
+        konus(cevap);
+      } catch (e) {
+        durum.textContent = 'Bağlantı hatası oluştu.';
+      }
+    }
+
+    function konus(metin) {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const ses = new SpeechSynthesisUtterance(metin);
+      ses.lang = 'tr-TR';
+      window.speechSynthesis.speak(ses);
+    }
+  </script>
+</body>
+</html>
+{
+  "name": "Sesli Asistan",
+  "short_name": "Asistan",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#2563eb"
+}
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+});
+
+self.addEventListener('fetch', (e) => {
+  // İstekleri doğrudan ağdan geçir
+});
